@@ -50,3 +50,6 @@ chromedriver.log
 # VoiceOS Profiles
 voiceos_chrome_profile/
 whatsapp_session/
+
+# Ignore PDFs to prevent accidental commits
+*.pdf
