@@ -1,15 +1,18 @@
 """Web Search Action — Opens browser and searches Google."""
 
-import webbrowser
 import urllib.parse
 from actions.base import BaseAction
+from utils.browser_utils import open_in_browser
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 
 class WebSearchAction(BaseAction):
-    """Opens the default browser and performs a Google search."""
+    """Opens the browser and performs a Google search.
+    
+    Supports incognito mode and browser selection.
+    """
 
     action_name = "web_search"
 
@@ -18,9 +21,14 @@ class WebSearchAction(BaseAction):
         if not query:
             return "No search query provided."
         
+        incognito = params.get("incognito", False)
+        browser = params.get("browser", "default")
+        
         encoded = urllib.parse.quote_plus(query)
         url = f"https://www.google.com/search?q={encoded}"
         
-        logger.info(f"Web search: {query}")
-        webbrowser.open(url)
-        return f"Searching Google for: {query}"
+        mode = " (incognito)" if incognito else ""
+        logger.info(f"Web search{mode}: {query}")
+        open_in_browser(url, browser=browser, incognito=incognito)
+        
+        return f"Searching Google for: {query}{mode}"

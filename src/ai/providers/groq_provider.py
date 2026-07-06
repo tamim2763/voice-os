@@ -21,16 +21,25 @@ class GroqProvider:
     def __init__(self, api_key: str):
         self.client = Groq(api_key=api_key)
 
-    def parse_intent(self, user_text: str) -> dict:
-        """Parse user text into action JSON using Groq."""
+    def parse_intent(self, user_text: str, history: list = None) -> dict:
+        """Parse user text into action JSON using Groq.
+        
+        Args:
+            user_text: The current user command.
+            history: List of previous conversation messages.
+        """
+        messages = [{"role": "system", "content": get_system_prompt()}]
+        
+        if history:
+            messages.extend(history)
+        
+        messages.append({"role": "user", "content": user_text})
+        
         response = self.client.chat.completions.create(
             model="llama-3.3-70b-versatile",
-            messages=[
-                {"role": "system", "content": get_system_prompt()},
-                {"role": "user", "content": user_text}
-            ],
+            messages=messages,
             temperature=0.1,
-            max_tokens=300,
+            max_tokens=1024,
             response_format={"type": "json_object"}
         )
         

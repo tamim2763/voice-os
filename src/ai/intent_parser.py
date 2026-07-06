@@ -3,12 +3,16 @@
 Uses a multi-provider failover strategy:
   Groq (primary) -> Gemini (fallback) -> Azure OpenAI (emergency)
 
-This ensures we never hit rate limits during demos.
+Features:
+  - Conversation memory for follow-up commands
+  - Multi-step action plans from a single command
+  - Automatic failover between providers
 """
 
 import json
 import os
 from dotenv import load_dotenv
+from ai.conversation_memory import ConversationMemory
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -17,12 +21,14 @@ logger = get_logger(__name__)
 class IntentParser:
     """Parses voice commands into structured action JSON using AI.
     
+    Maintains conversation history for contextual understanding.
     Automatically fails over between providers if one is rate-limited.
     """
 
     def __init__(self):
         load_dotenv()
         self.providers = []
+        self.memory = ConversationMemory(max_turns=10)
         self._init_providers()
         logger.info(f"IntentParser initialized with {len(self.providers)} provider(s)")
 
@@ -63,28 +69,39 @@ class IntentParser:
         if not self.providers:
             logger.error("No AI providers configured! Add API keys to .env")
 
-    def parse(self, user_text: str) -> dict:
-        """Parse a voice command into a structured action dict.
+    def parse(self, user_text: str) -> list:
+        """Parse a voice command into a list of structured action dicts.
         
-        Tries each provider in order. If one fails (rate limit, error),
-        automatically falls over to the next.
+        Uses conversation history for context. Supports multi-step actions.
         
         Args:
             user_text: The transcribed voice command.
             
         Returns:
-            dict with 'action' key and action-specific parameters.
+            List of dicts, each with 'action' key and action-specific parameters.
         """
         if not user_text.strip():
-            return {"action": "empty", "message": "No input received"}
+            return [{"action": "empty", "message": "No input received"}]
+
+        # Add user message to memory
+        self.memory.add_user_message(user_text)
+        # Get history excluding the message we just added (it goes as current user message)
+        history = self.memory.get_messages()[:-1]
 
         for i, provider in enumerate(self.providers):
             try:
                 logger.info(f"Trying provider {i+1}/{len(self.providers)}: {provider.name}")
-                result = provider.parse_intent(user_text)
-                if result and "action" in result:
-                    logger.info(f"Parsed via {provider.name}: {result}")
-                    return result
+                result = provider.parse_intent(user_text, history=history)
+                
+                # Handle the new multi-action format
+                actions = self._normalize_actions(result)
+                if actions:
+                    logger.info(f"Parsed via {provider.name}: {actions}")
+                    return actions
+                else:
+                    logger.warning(f"{provider.name} returned invalid format: {result}")
+                    if i < len(self.providers) - 1:
+                        logger.info("Falling over to next provider...")
             except Exception as e:
                 logger.warning(f"{provider.name} failed: {e}")
                 if i < len(self.providers) - 1:
@@ -92,7 +109,38 @@ class IntentParser:
                 continue
 
         logger.error("All providers failed")
-        return {
+        return [{
             "action": "error",
             "message": "Sorry, I couldn't process that command. All AI providers are unavailable."
-        }
+        }]
+
+    def record_results(self, actions: list, results: list):
+        """Record the results of executed actions into conversation memory.
+        
+        Args:
+            actions: List of action dicts that were executed.
+            results: List of result strings from execution.
+        """
+        self.memory.add_assistant_message(actions, results)
+
+    def _normalize_actions(self, result: dict) -> list:
+        """Convert AI response into a list of action dicts.
+        
+        Handles both formats:
+          - New: {"actions": [{...}, {...}]}
+          - Old: {"action": "...", ...}
+        """
+        if not result:
+            return []
+        
+        # New multi-action format
+        if "actions" in result and isinstance(result["actions"], list):
+            actions = result["actions"]
+            if all(isinstance(a, dict) and "action" in a for a in actions):
+                return actions
+        
+        # Old single-action format (backward compatible)
+        if "action" in result:
+            return [result]
+        
+        return []

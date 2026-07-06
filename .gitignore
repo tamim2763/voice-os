@@ -46,3 +46,7 @@ chromedriver.log
 # Distribution
 *.whl
 *.tar.gz
+
+# VoiceOS Profiles
+voiceos_chrome_profile/
+whatsapp_session/

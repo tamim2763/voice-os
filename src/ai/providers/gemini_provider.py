@@ -21,9 +21,26 @@ class GeminiProvider:
         genai.configure(api_key=api_key)
         self.model = genai.GenerativeModel('gemini-2.0-flash')
 
-    def parse_intent(self, user_text: str) -> dict:
-        """Parse user text into action JSON using Gemini."""
-        prompt = f"{get_system_prompt()}\n\nUser said: \"{user_text}\""
+    def parse_intent(self, user_text: str, history: list = None) -> dict:
+        """Parse user text into action JSON using Gemini.
+        
+        Args:
+            user_text: The current user command.
+            history: List of previous conversation messages.
+        """
+        # Build the full prompt with history context
+        parts = [get_system_prompt()]
+        
+        if history:
+            parts.append("\n--- CONVERSATION HISTORY ---")
+            for msg in history:
+                role = "User" if msg["role"] == "user" else "Assistant"
+                parts.append(f"{role}: {msg['content']}")
+            parts.append("--- END HISTORY ---\n")
+        
+        parts.append(f'User said: "{user_text}"')
+        
+        prompt = "\n".join(parts)
         response = self.model.generate_content(prompt)
         
         content = response.text.strip()

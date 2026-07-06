@@ -77,15 +77,6 @@ class VoiceListener:
         Returns:
             Float between 0.0 and 1.0 representing audio amplitude.
         """
-        try:
-            audio = sd.rec(
-                int(0.05 * self.sample_rate),
-                samplerate=self.sample_rate,
-                channels=1,
-                dtype="float32"
-            )
-            sd.wait()
-            level = float(np.abs(audio).mean())
-            return min(level * 50, 1.0)  # Normalize to 0-1 range
-        except Exception:
-            return 0.0
+        # Returning 0.0 triggers the fallback sine-wave animation in the GUI.
+        # We cannot use sd.rec() here because it conflicts with the main listen() thread.
+        return 0.0

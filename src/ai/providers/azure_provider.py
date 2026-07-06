@@ -25,16 +25,25 @@ class AzureProvider:
         )
         self.deployment = deployment
 
-    def parse_intent(self, user_text: str) -> dict:
-        """Parse user text into action JSON using Azure OpenAI."""
+    def parse_intent(self, user_text: str, history: list = None) -> dict:
+        """Parse user text into action JSON using Azure OpenAI.
+        
+        Args:
+            user_text: The current user command.
+            history: List of previous conversation messages.
+        """
+        messages = [{"role": "system", "content": get_system_prompt()}]
+        
+        if history:
+            messages.extend(history)
+        
+        messages.append({"role": "user", "content": user_text})
+        
         response = self.client.chat.completions.create(
             model=self.deployment,
-            messages=[
-                {"role": "system", "content": get_system_prompt()},
-                {"role": "user", "content": user_text}
-            ],
+            messages=messages,
             temperature=0.1,
-            max_tokens=300,
+            max_tokens=1024,
             response_format={"type": "json_object"}
         )
         

@@ -1,12 +1,13 @@
 """Main VoiceOS Application Window.
 
 HCI Principles implemented:
-- Visibility: Status indicator + waveform visualizer
+- Visibility: Status indicator + waveform visualizer + step-by-step progress
 - Feedback: Voice + visual confirmation of every action
 - Flexibility: Both voice and text input supported
 - Error Recovery: Graceful error messages + retry option
 - Minimalist Design: Clean dark UI, only essential elements
 - User Control: Cancel button, text input fallback
+- Context Awareness: Conversation memory for follow-up commands
 """
 
 import customtkinter as ctk
@@ -134,38 +135,22 @@ class VoiceOSApp(ctk.CTk):
             self._stop_waveform_animation()
             
             if not text:
-                self.status.set_status("error", "Didn't catch that — try again")
+                self.after(0, lambda: self.status.set_status("error", "Didn't catch that — try again"))
                 if self.speaker:
                     self.speaker.say_async("I didn't understand that. Could you repeat?")
                 return
             
             self._update_last_command(text)
-            self.status.set_status("processing")
-            
-            action = {"action": "unknown"}
-            if self.parser:
-                action = self.parser.parse(text)
-            
-            action_name = action.get("action", "unknown")
-            self.status.set_status("executing", f"Executing: {action_name}")
-            
-            result = "No action executor configured."
-            if self.executor:
-                result = self.executor.execute(action)
-            
-            self.status.set_status("success", result)
-            self._add_to_history(text, result)
-            if self.speaker:
-                self.speaker.say_async(result)
+            self._execute_actions(text)
                 
         except Exception as e:
             logger.error(f"Pipeline error: {e}")
-            self.status.set_status("error", f"Error: {str(e)}")
+            self.after(0, lambda: self.status.set_status("error", f"Error: {str(e)}"))
             if self.speaker:
                 self.speaker.say_async("Sorry, something went wrong.")
         finally:
             self._is_listening = False
-            self.listen_btn.configure(state="normal", text="🎤  Start Listening")
+            self.after(0, lambda: self.listen_btn.configure(state="normal", text="🎤  Start Listening"))
 
     def on_text_submit(self, event=None):
         text = self.text_input.get().strip()
@@ -173,28 +158,66 @@ class VoiceOSApp(ctk.CTk):
             return
         self.text_input.delete(0, "end")
         self._update_last_command(text)
-        threading.Thread(target=self._process_command, args=(text,), daemon=True).start()
+        threading.Thread(target=self._execute_actions, args=(text,), daemon=True).start()
 
-    def _process_command(self, text: str):
-        self.status.set_status("processing")
+    def _execute_actions(self, text: str):
+        """Core execution pipeline — handles multi-step actions and memory.
+        
+        This replaces the old single-action _process_command() method.
+        """
+        self.after(0, lambda: self.status.set_status("processing"))
+        
         try:
-            action = self.parser.parse(text) if self.parser else {"action": "unknown"}
-            action_name = action.get("action", "unknown")
-            self.status.set_status("executing", f"Executing: {action_name}")
-            result = self.executor.execute(action) if self.executor else "No executor."
-            self.status.set_status("success", result)
-            self._add_to_history(text, result)
-            if self.speaker:
-                self.speaker.say_async(result)
+            # Parse: returns a LIST of action dicts (supports multi-step)
+            actions = []
+            if self.parser:
+                actions = self.parser.parse(text)
+            else:
+                actions = [{"action": "unknown"}]
+            
+            # Execute: run all actions sequentially with progress updates
+            results = []
+            if self.executor:
+                def progress_callback(step, total, action_name):
+                    if total > 1:
+                        msg = f"Step {step}/{total}: {action_name}..."
+                    else:
+                        msg = f"Executing: {action_name}..."
+                    self.after(0, lambda m=msg: self.status.set_status("executing", m))
+                
+                results = self.executor.execute_pipeline(
+                    actions, progress_callback=progress_callback
+                )
+            else:
+                results = ["No action executor configured."]
+            
+            # Record results into conversation memory
+            if self.parser:
+                self.parser.record_results(actions, results)
+            
+            # Display the final result
+            if results:
+                final_result = results[-1]
+                combined = " → ".join(results) if len(results) > 1 else results[0]
+                self.after(0, lambda: self.status.set_status("success", final_result))
+                self._add_to_history(text, combined)
+                if self.speaker:
+                    self.speaker.say_async(final_result)
+            
         except Exception as e:
-            self.status.set_status("error", f"Error: {str(e)}")
+            logger.error(f"Execution error: {e}")
+            self.after(0, lambda: self.status.set_status("error", f"Error: {str(e)}"))
+            if self.speaker:
+                self.speaker.say_async("Sorry, something went wrong.")
 
     def _update_last_command(self, text: str):
-        self.last_cmd.configure(text=text, text_color=COLORS["text_primary"])
+        self.after(0, lambda: self.last_cmd.configure(text=text, text_color=COLORS["text_primary"]))
 
     def _add_to_history(self, command: str, result: str):
-        self.history.insert("end", f"🗣️ {command}\n   ➡️ {result}\n\n")
-        self.history.see("end")
+        def update_textbox():
+            self.history.insert("end", f"🗣️ {command}\n   ➡️ {result}\n\n")
+            self.history.see("end")
+        self.after(0, update_textbox)
 
     def _start_waveform_animation(self):
         def animate():
@@ -210,4 +233,4 @@ class VoiceOSApp(ctk.CTk):
         animate()
 
     def _stop_waveform_animation(self):
-        self.waveform.reset()
+        self.after(0, self.waveform.reset)
